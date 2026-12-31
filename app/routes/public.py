@@ -4,28 +4,19 @@ from flask import Blueprint, current_app, jsonify, request, send_from_directory
 from sqlalchemy import select
 
 from ..extensions import db
-from ..models import Enquiry, HomepageContent, Project, Service
+from ..models import (
+    Enquiry,
+    HomepageContent,
+    Notification,
+    Project,
+    Rate,
+    Service,
+    SiteSettings,
+)
 
 
 public_bp = Blueprint("public", __name__, url_prefix="/api")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-SERVICE_OPTIONS = {
-    "Website Development",
-    "Mobile App Development",
-    "Cybersecurity",
-    "Digital Marketing",
-    "Branding and Creativity",
-    "Technology and Strategy",
-    "Software and Digital Solutions",
-}
-BUDGET_OPTIONS = {
-    "Bronze: KSh 16,000–30,000",
-    "Silver: KSh 30,000–50,000",
-    "Gold: KSh 100,000+",
-    "Custom quotation",
-}
-
-
 @public_bp.get("/projects")
 def projects():
     items = db.session.execute(
@@ -52,9 +43,21 @@ def project_detail(project_id):
 @public_bp.get("/services")
 def services():
     items = db.session.execute(
-        select(Service).order_by(Service.sort_order, Service.id)
+        select(Service)
+        .where(Service.active.is_(True))
+        .order_by(Service.sort_order, Service.id)
     ).scalars()
     return jsonify(items=[service.to_dict() for service in items])
+
+
+@public_bp.get("/rates")
+def rates():
+    items = db.session.execute(
+        select(Rate)
+        .where(Rate.active.is_(True))
+        .order_by(Rate.sort_order, Rate.id)
+    ).scalars()
+    return jsonify(items=[rate.to_dict() for rate in items])
 
 
 @public_bp.get("/content")
@@ -69,6 +72,12 @@ def content():
 
 @public_bp.get("/settings")
 def settings():
+    item = db.session.execute(
+        select(SiteSettings).order_by(SiteSettings.id).limit(1)
+    ).scalar_one_or_none()
+    if item is not None:
+        return jsonify(item.to_dict())
+
     contact_email = current_app.config.get("CONTACT_EMAIL", "")
     if "verdant" in contact_email.lower():
         current_app.logger.warning(
@@ -77,16 +86,12 @@ def settings():
         )
         contact_email = ""
     return jsonify(
-        contact_email=contact_email,
-        location="Nairobi, Kenya · Serving clients across Africa and beyond",
-        social_links={
-            "instagram": current_app.config.get(
-                "INSTAGRAM_URL", ""
-            ),
-            "linkedin": current_app.config.get(
-                "LINKEDIN_URL", ""
-            ),
-        },
+        SiteSettings(
+            contact_email=contact_email,
+            location="Nairobi, Kenya · Serving clients across Africa and beyond",
+            instagram_url=current_app.config.get("INSTAGRAM_URL", ""),
+            linkedin_url=current_app.config.get("LINKEDIN_URL", ""),
+        ).to_dict()
     )
 
 
@@ -135,12 +140,24 @@ def create_enquiry():
             return jsonify(error="Bad request", message=f"{field.replace('_', ' ').capitalize()} is invalid"), 400
         values[field] = value.strip() or None
 
-    if values["service_required"] and values["service_required"] not in SERVICE_OPTIONS:
-        return jsonify(error="Bad request", message="Choose a valid service"), 400
-    if values["budget_range"] and values["budget_range"] not in BUDGET_OPTIONS:
-        return jsonify(error="Bad request", message="Choose a valid budget range"), 400
+    if values["service_required"] and not db.session.execute(
+        select(Service.id).where(
+            Service.title == values["service_required"],
+            Service.active.is_(True),
+        )
+    ).scalar_one_or_none():
+        return jsonify(error="Bad request", message="Choose an available service"), 400
 
     enquiry = Enquiry(**values)
     db.session.add(enquiry)
+    db.session.flush()
+    db.session.add(
+        Notification(
+            kind="new_enquiry",
+            title="New website enquiry",
+            message=f"{enquiry.name} sent an enquiry: {enquiry.subject}",
+            enquiry_id=enquiry.id,
+        )
+    )
     db.session.commit()
     return jsonify(message="Your message has been received", id=enquiry.id), 201

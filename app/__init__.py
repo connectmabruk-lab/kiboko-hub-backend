@@ -12,6 +12,7 @@ from .routes.main import main_bp
 from .routes.public import public_bp
 from .routes.auth import auth_bp
 from .routes.admin import admin_bp
+from .routes.users import users_bp
 from .models import AdminUser, RevokedToken
 
 
@@ -47,6 +48,7 @@ def create_app(config_class=Config) -> Flask:
     app.register_blueprint(health_bp)
     app.register_blueprint(public_bp)
     app.register_blueprint(auth_bp)
+    app.register_blueprint(users_bp)
     app.register_blueprint(admin_bp)
 
     @jwt.token_in_blocklist_loader

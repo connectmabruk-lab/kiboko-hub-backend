@@ -22,6 +22,9 @@ LOGIN_ATTEMPT_LIMIT = 5
 
 
 def _current_admin():
+    claims = get_jwt()
+    if claims.get("role") != "admin" or claims.get("principal") == "customer":
+        return None
     try:
         admin_id = int(get_jwt_identity())
     except (TypeError, ValueError):

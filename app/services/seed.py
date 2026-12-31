@@ -1,5 +1,5 @@
 from ..extensions import db
-from ..models import HomepageContent, Service
+from ..models import HomepageContent, Rate, Service, SiteSettings
 
 SEED_SERVICES = [
     {
@@ -65,6 +65,81 @@ SEED_CONTENT = {
     "company_values": ["Innovation", "Integrity", "Creativity", "Reliability", "Sustainability", "Excellence"],
 }
 
+SEED_RATES = [
+    {
+        "name": "Bronze",
+        "tier": "Starter",
+        "category": "Web development",
+        "pricing_type": "range",
+        "price_label": "KSh 16,000–30,000",
+        "positioning": "For individuals and small businesses ready to establish a professional digital presence.",
+        "description": "A polished foundation for your business online.",
+        "benefits": [
+            "Professional responsive website",
+            "Up to five standard pages",
+            "Mobile-friendly design",
+            "Contact form integration",
+            "Basic SEO setup",
+            "Social media integration",
+            "Basic performance optimization",
+            "30 days of post-launch support",
+        ],
+        "conditions": "Final quotations depend on project scope, functionality and requirements.",
+        "action_label": "GET STARTED",
+        "sort_order": 0,
+    },
+    {
+        "name": "Silver",
+        "tier": "Business Growth",
+        "category": "Web development",
+        "pricing_type": "range",
+        "price_label": "KSh 30,000–50,000",
+        "positioning": "For growing businesses ready to attract more customers and improve their digital operations.",
+        "description": "More flexibility and capability for your next stage of growth.",
+        "benefits": [
+            "Everything in Bronze",
+            "More advanced website functionality",
+            "Custom UI/UX design",
+            "Enhanced SEO configuration",
+            "CMS or content management where applicable",
+            "Analytics integration",
+            "Enhanced performance optimization",
+            "60 days of maintenance",
+            "Basic digital marketing consultation",
+            "Priority support",
+        ],
+        "conditions": "Final quotations depend on project scope, functionality and requirements.",
+        "action_label": "CHOOSE SILVER",
+        "sort_order": 1,
+    },
+    {
+        "name": "Gold",
+        "tier": "Premium Solutions",
+        "category": "Digital solutions",
+        "pricing_type": "custom",
+        "price_label": "KSh 100,000+",
+        "positioning": "For ambitious businesses seeking powerful digital platforms and long-term technology partnerships.",
+        "description": "A tailored engagement for ambitious digital products.",
+        "benefits": [
+            "Custom website or mobile application development",
+            "Advanced UI/UX design",
+            "Custom business functionality",
+            "API integrations",
+            "Advanced security implementation",
+            "Performance optimization",
+            "SEO and digital marketing launch strategy",
+            "Three months of maintenance",
+            "Three months of technical support",
+            "Priority technical assistance",
+            "Dedicated project consultation",
+        ],
+        "conditions": "Custom scope and quotation.",
+        "action_label": "GO PREMIUM",
+        "featured": True,
+        "sort_order": 2,
+    },
+]
+
 LEGACY_DEFAULT_CONTENT = {
     "hero_eyebrow": "INDEPENDENT DIGITAL STUDIO · NAIROBI & EVERYWHERE",
     "hero_headline": "A greener way to think digital.",
@@ -98,6 +173,11 @@ def seed_public_data() -> None:
         if item["title"] not in existing_service_titles:
             db.session.add(Service(sort_order=index, **item))
 
+    existing_rate_names = {item.name for item in Rate.query.all()}
+    for item in SEED_RATES:
+        if item["name"] not in existing_rate_names:
+            db.session.add(Rate(**item))
+
     content = HomepageContent.query.first()
     if content is None:
         db.session.add(HomepageContent(**SEED_CONTENT))
@@ -107,5 +187,23 @@ def seed_public_data() -> None:
                 setattr(content, field, SEED_CONTENT[field])
         content.vision_statement = content.vision_statement or SEED_CONTENT["vision_statement"]
         content.company_values = content.company_values or SEED_CONTENT["company_values"]
+
+    if SiteSettings.query.first() is None:
+        from flask import current_app
+
+        db.session.add(
+            SiteSettings(
+                contact_email=current_app.config.get("CONTACT_EMAIL", ""),
+                location="Nairobi, Kenya · Serving clients across Africa and beyond",
+                instagram_url=current_app.config.get("INSTAGRAM_URL", ""),
+                linkedin_url=current_app.config.get("LINKEDIN_URL", ""),
+                footer_tagline="Rooted in creativity. Powered by technology. Built for the future.",
+                seo_title="Kiboko Hub | Software Development, Web Design & Digital Innovation",
+                seo_description=(
+                    "Kiboko Hub builds modern websites, mobile applications, custom software "
+                    "and digital solutions that help businesses grow."
+                ),
+            )
+        )
 
     db.session.commit()

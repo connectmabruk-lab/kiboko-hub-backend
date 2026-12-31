@@ -1,4 +1,5 @@
 from app.extensions import db
+from app.models import CustomerUser, Notification
 
 
 def test_public_content_is_seeded_and_readable(client):
@@ -15,6 +16,20 @@ def test_public_content_is_seeded_and_readable(client):
     assert content.get_json()["company_values"] == [
         "Innovation", "Integrity", "Creativity", "Reliability", "Sustainability", "Excellence"
     ]
+
+
+def test_cors_allows_only_configured_frontend_origin(client):
+    allowed = client.get(
+        "/api/health",
+        headers={"Origin": "http://localhost:5173"},
+    )
+    denied = client.get(
+        "/api/health",
+        headers={"Origin": "https://untrusted.example"},
+    )
+
+    assert allowed.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+    assert "Access-Control-Allow-Origin" not in denied.headers
 
 
 def test_enquiry_validation_and_persistence(client, app):
@@ -149,10 +164,10 @@ def test_admin_service_crud_and_enquiry_status(client, admin_headers):
     status = client.put(
         f"/api/admin/enquiries/{enquiry_id}",
         headers=admin_headers,
-        json={"status": "In progress"},
+        json={"status": "In Progress"},
     )
     assert status.status_code == 200
-    assert status.get_json()["item"]["status"] == "In progress"
+    assert status.get_json()["item"]["status"] == "In Progress"
 
 
 def test_homepage_changes_are_publicly_visible(client, admin_headers):
@@ -169,7 +184,9 @@ def test_homepage_changes_are_publicly_visible(client, admin_headers):
     assert public_content["vision_statement"] == "Trusted digital progress across Africa."
     assert public_content["company_values"] == ["Trust", "Care"]
 
-    content["hero_image"] = "/assets/a-different-image.jpg"
+    content["hero_image"] = "/api/uploads/a-different-image.jpg"
+    assert client.put("/api/admin/content", headers=admin_headers, json=content).status_code == 200
+    content["hero_image"] = "javascript:alert(1)"
     assert client.put("/api/admin/content", headers=admin_headers, json=content).status_code == 400
 
 
@@ -246,3 +263,179 @@ def test_login_locks_out_only_after_repeated_failures(client):
         "/api/auth/login",
         json={"email": "unknown@example.com", "password": "wrong"},
     ).status_code == 429
+
+
+def test_customer_registration_login_and_admin_token_isolation(client, app, admin_headers):
+    registration = client.post(
+        "/api/users/register",
+        json={
+            "full_name": "Casey Customer",
+            "email": "CASEY@example.com",
+            "phone_number": "+254700000000",
+            "password": "a-strong-customer-password",
+        },
+    )
+    assert registration.status_code == 201
+    user = registration.get_json()["user"]
+    assert user["email"] == "casey@example.com"
+    assert "password_hash" not in user
+    customer_headers = {
+        "Authorization": f"Bearer {registration.get_json()['access_token']}"
+    }
+
+    with app.app_context():
+        customer = CustomerUser.query.filter_by(email="casey@example.com").one()
+        assert customer.password_hash.startswith("$argon2id$")
+        assert customer.check_password("a-strong-customer-password")
+        assert not customer.check_password("incorrect-password")
+
+    duplicate = client.post(
+        "/api/users/register",
+        json={
+            "full_name": "Casey",
+            "email": "casey@example.com",
+            "password": "a-strong-customer-password",
+        },
+    )
+    assert duplicate.status_code == 409
+    assert client.post(
+        "/api/users/register",
+        json={"full_name": "Casey", "email": "invalid", "password": "short"},
+    ).status_code == 400
+
+    login = client.post(
+        "/api/users/login",
+        json={"email": "CASEY@example.com", "password": "a-strong-customer-password"},
+    )
+    assert login.status_code == 200
+    logged_in_headers = {"Authorization": f"Bearer {login.get_json()['access_token']}"}
+    assert client.get("/api/users/me", headers=logged_in_headers).get_json()["user"]["id"] == user["id"]
+    assert client.get("/api/admin/projects", headers=logged_in_headers).status_code == 401
+    assert client.get("/api/users/me", headers=admin_headers).status_code == 401
+    assert client.post("/api/users/logout", headers=logged_in_headers).status_code == 200
+    assert client.get("/api/users/me", headers=logged_in_headers).status_code == 401
+
+
+def test_rates_crud_publication_and_dashboard_statistics(client, admin_headers):
+    initial = client.get("/api/rates")
+    assert initial.status_code == 200
+    assert [item["name"] for item in initial.get_json()["items"]] == ["Bronze", "Silver", "Gold"]
+
+    created = client.post(
+        "/api/admin/rates",
+        headers=admin_headers,
+        json={
+            "name": "Consultation",
+            "tier": "Hourly",
+            "category": "Advisory",
+            "pricing_type": "hourly",
+            "price_label": "KSh 4,000 / hour",
+            "positioning": "For a focused conversation.",
+            "description": "A single working session.",
+            "benefits": ["Expert guidance"],
+            "conditions": "Booked in advance.",
+            "action_label": "Book now",
+            "sort_order": 3,
+        },
+    )
+    assert created.status_code == 201
+    rate_id = created.get_json()["item"]["id"]
+    assert client.get("/api/rates").get_json()["items"][-1]["name"] == "Consultation"
+
+    updated = client.put(
+        f"/api/admin/rates/{rate_id}",
+        headers=admin_headers,
+        json={"active": False, "price_label": "KSh 4,500 / hour"},
+    )
+    assert updated.status_code == 200
+    assert all(
+        item["name"] != "Consultation"
+        for item in client.get("/api/rates").get_json()["items"]
+    )
+    assert client.delete(f"/api/admin/rates/{rate_id}", headers=admin_headers).status_code == 204
+
+    overview = client.get("/api/admin/overview", headers=admin_headers).get_json()
+    assert overview["counts"]["services"] == 7
+    assert overview["counts"]["customers"] == 0
+    assert "unread_notifications" in overview["counts"]
+
+
+def test_enquiry_filters_notes_notifications_and_archive(client, admin_headers, app):
+    created = client.post(
+        "/api/enquiries",
+        json={
+            "name": "Jamie Example",
+            "email": "jamie@example.com",
+            "subject": "Brand project",
+            "message": "A visual identity and website.",
+            "service_required": "Branding and Creativity",
+        },
+    )
+    assert created.status_code == 201
+    enquiry_id = created.get_json()["id"]
+
+    with app.app_context():
+        notification = Notification.query.one()
+        assert notification.enquiry_id == enquiry_id
+        assert notification.read_at is None
+
+    results = client.get(
+        "/api/admin/enquiries?q=Jamie&status=New",
+        headers=admin_headers,
+    ).get_json()
+    assert results["total"] == 1
+    assert results["items"][0]["name"] == "Jamie Example"
+
+    updated = client.put(
+        f"/api/admin/enquiries/{enquiry_id}",
+        headers=admin_headers,
+        json={"status": "Responded", "internal_notes": "Sent a reply."},
+    )
+    assert updated.get_json()["item"]["status"] == "Responded"
+    assert updated.get_json()["item"]["internal_notes"] == "Sent a reply."
+
+    notifications = client.get("/api/admin/notifications", headers=admin_headers).get_json()
+    assert notifications["unread_count"] == 1
+    notification_id = notifications["items"][0]["id"]
+    assert client.put(
+        f"/api/admin/notifications/{notification_id}",
+        headers=admin_headers,
+        json={"read": True},
+    ).status_code == 200
+    assert client.get(
+        "/api/admin/notifications", headers=admin_headers
+    ).get_json()["unread_count"] == 0
+
+    assert client.put(
+        f"/api/admin/enquiries/{enquiry_id}",
+        headers=admin_headers,
+        json={"status": "Archived"},
+    ).status_code == 200
+    assert client.get(
+        "/api/admin/enquiries?status=Archived", headers=admin_headers
+    ).get_json()["total"] == 1
+
+
+def test_site_settings_are_database_backed_and_public(client, admin_headers):
+    payload = {
+        "contact_email": "hello@example.com",
+        "phone_number": "+254700000001",
+        "location": "Nairobi",
+        "social_links": {
+            "instagram": "https://instagram.com/kibokohub",
+            "linkedin": "",
+        },
+        "footer_tagline": "Built with care.",
+        "logo_image": "",
+        "seo_title": "Kiboko Hub",
+        "seo_description": "A digital studio.",
+        "announcement": "Now booking.",
+        "faqs": [{"question": "How do I start?", "answer": "Send us a project enquiry."}],
+    }
+    update = client.put("/api/admin/settings", headers=admin_headers, json=payload)
+    assert update.status_code == 200
+    assert client.get("/api/settings").get_json()["contact_email"] == "hello@example.com"
+    assert client.get("/api/settings").get_json()["faqs"][0]["question"] == "How do I start?"
+
+    invalid = dict(payload, contact_email="not an email")
+    assert client.put("/api/admin/settings", headers=admin_headers, json=invalid).status_code == 400
