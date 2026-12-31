@@ -34,7 +34,8 @@ class Config:
     CORS_ORIGINS = _cors_origins(
         os.getenv(
             "FRONTEND_ORIGIN",
-            "http://localhost:5173,http://127.0.0.1:5173",
+            "http://localhost:5173,http://127.0.0.1:5173,"
+            "http://localhost:5174,http://127.0.0.1:5174",
         )
     )
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()

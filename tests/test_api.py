@@ -23,12 +23,17 @@ def test_cors_allows_only_configured_frontend_origin(client):
         "/api/health",
         headers={"Origin": "http://localhost:5173"},
     )
+    shared_browser = client.get(
+        "/api/health",
+        headers={"Origin": "http://127.0.0.1:5174"},
+    )
     denied = client.get(
         "/api/health",
         headers={"Origin": "https://untrusted.example"},
     )
 
     assert allowed.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+    assert shared_browser.headers["Access-Control-Allow-Origin"] == "http://127.0.0.1:5174"
     assert "Access-Control-Allow-Origin" not in denied.headers
 
 

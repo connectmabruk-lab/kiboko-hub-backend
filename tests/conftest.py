@@ -16,7 +16,12 @@ class TestConfig:
     JWT_BLOCKLIST_ENABLED = True
     SQLALCHEMY_DATABASE_URI = "sqlite://"
     SQLALCHEMY_TRACK_MODIFICATIONS = False
-    CORS_ORIGINS = ["http://localhost:5173"]
+    CORS_ORIGINS = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:5174",
+        "http://127.0.0.1:5174",
+    ]
     LOG_LEVEL = "INFO"
     ADMIN_EMAIL = "admin@example.com"
     UPLOAD_FOLDER = "/tmp/kiboko-hub-test-uploads"
