@@ -136,3 +136,7 @@ def create_app(config_class=Config) -> Flask:
         print(f"Administrator {email} created.")
 
     return app
+
+
+# WSGI servers such as Gunicorn can load this module with "app:app".
+app = create_app()
